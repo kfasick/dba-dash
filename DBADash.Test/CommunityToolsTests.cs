@@ -132,6 +132,44 @@ namespace DBADash.Test
         }
 
         [TestMethod]
+        public void JobSteps_IgnoreCommentsButKeepExecutableCalls()
+        {
+            const string command = "-- DatabaseBackup - LOG\r\nEXECUTE [dbo].[DatabaseBackup] @Databases = 'ALL_DATABASES'\r\n, @Directory = NULL\r\n, @BackupType = 'LOG'\r\n, @LogSizeSinceLastLogBackup = 100\r\n;";
+            static CommunityToolSafety.JobStep Step(string sql, string database = "master") => new("J", 1, "S", sql, "TSQL", database);
+            Assert.IsTrue(CommunityToolSafety.CallsProcedureIn(Step(command), "DatabaseBackup", "master"));
+            Assert.IsFalse(CommunityToolSafety.PassesPositionalParameters(command, "DatabaseBackup"));
+            Assert.IsTrue(CommunityToolSafety.UsesParameter(command, "@LogSizeSinceLastLogBackup"));
+            Assert.IsFalse(CommunityToolSafety.CallsProcedureIn(Step("-- DatabaseBackup - LOG\nSELECT 1"), "DatabaseBackup", "master"));
+            Assert.IsFalse(CommunityToolSafety.CallsProcedureIn(Step("/* outer /* DatabaseBackup */ end */ SELECT 1"), "DatabaseBackup", "master"));
+            Assert.IsFalse(CommunityToolSafety.UsesParameter("EXEC dbo.DatabaseBackup @Databases = 'X' -- @Old = 1", "@Old"));
+            Assert.IsFalse(CommunityToolSafety.CallsProcedureIn(Step("-- USE DBA\nEXEC dbo.DatabaseBackup", "other"), "DatabaseBackup", "master"));
+            Assert.IsTrue(CommunityToolSafety.PassesPositionalParameters("/* DatabaseBackup - LOG */ EXEC dbo.DatabaseBackup /* named? */ 'X'", "DatabaseBackup"));
+            Assert.IsFalse(CommunityToolSafety.PassesPositionalParameters("EXEC dbo.DatabaseBackup /* comment\n */ SELECT 1", "DatabaseBackup"));
+            Assert.IsTrue(CommunityToolSafety.CallsProcedureIn(Step("EXEC [master--prod].dbo.DatabaseBackup", "other"), "DatabaseBackup", "master--prod"));
+            Assert.IsTrue(CommunityToolSafety.CallsProcedureIn(Step("EXEC \"master--prod\".dbo.DatabaseBackup", "master"), "DatabaseBackup", "master--prod"));
+            Assert.IsFalse(CommunityToolSafety.CallsProcedureIn(Step("EXEC \"master--prod\".dbo.DatabaseBackup", "master"), "DatabaseBackup", "master"));
+            Assert.IsFalse(CommunityToolSafety.PassesPositionalParameters("EXEC \"master--prod\".dbo.DatabaseBackup @Databases = 'X'", "DatabaseBackup"));
+            Assert.IsFalse(CommunityToolSafety.PassesPositionalParameters("sqlcmd -Q \"-- DatabaseBackup - LOG\nEXEC dbo.DatabaseBackup @Databases = 'X'\"", "DatabaseBackup", "CmdExec"));
+            Assert.IsTrue(CommunityToolSafety.CallsProcedureIn(Step("EXEC(N'EXEC dbo.DatabaseBackup @Databases = ''X''')"), "DatabaseBackup", "master"));
+        }
+
+        [TestMethod]
+        public void MaintenanceSolutionRenameAdvice_OnlyForAffectedRenames()
+        {
+            var backup = Manifest.GetTool("DatabaseBackup");
+            var removed = new[] { "@ModificationLevel", "@LogSizeSinceLastLogBackup", "@TimeSinceLastLogBackup" };
+            var added = new[] { "@MinModificationLevel", "@MinLogSizeSinceLastLogBackup", "@MinTimeSinceLastLogBackup" };
+            var advice = CommunityToolSafety.MaintenanceSolutionRenameAdvice(backup, removed, added);
+            StringAssert.Contains(advice, "@ModificationLevel to @MinModificationLevel");
+            StringAssert.Contains(advice, "@LogSizeSinceLastLogBackup to @MinLogSizeSinceLastLogBackup");
+            StringAssert.Contains(advice, "@TimeSinceLastLogBackup to @MinTimeSinceLastLogBackup");
+            StringAssert.Contains(advice, "MaintenanceSolution.sql");
+            Assert.IsNull(CommunityToolSafety.MaintenanceSolutionRenameAdvice(backup, removed, Array.Empty<string>()));
+            Assert.IsNull(CommunityToolSafety.MaintenanceSolutionRenameAdvice(backup, new[] { "@Other" }, added));
+            Assert.IsNull(CommunityToolSafety.MaintenanceSolutionRenameAdvice(Manifest.GetTool("IndexOptimize"), removed, added));
+        }
+
+        [TestMethod]
         public void GetSetOptions_UsesTheLastSetBeforeTheProcedure()
         {
             const string proc = "CREATE PROCEDURE dbo.X AS SELECT 1";

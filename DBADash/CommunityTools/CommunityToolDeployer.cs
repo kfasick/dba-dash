@@ -529,13 +529,13 @@ ORDER BY P.parameter_id", cn);
             var addedRequired = newParameters.Where(n => !n.HasDefault && !existing.Parameters.Contains(n.Name, StringComparer.OrdinalIgnoreCase)).Select(n => n.Name).ToList();
             if (removed.Count > 0 || addedRequired.Count > 0)
             {
-                await CheckJobStepsAsync(cn, tool, database, removed, addedRequired, blocks, warnings, cancellationToken);
+                await CheckJobStepsAsync(cn, tool, database, removed, addedRequired, newParameters.Select(p => p.Name).ToList(), blocks, warnings, cancellationToken);
             }
             return (blocks.Count == 0 ? null : string.Join("  ", blocks), warnings);
         }
 
         /// <summary>Only called when the parameters change, so Agent jobs aren't read for most updates.</summary>
-        private static async Task CheckJobStepsAsync(SqlConnection cn, CommunityTool tool, string database, List<string> removed, List<string> addedRequired, List<string> blocks, List<string> warnings, CancellationToken cancellationToken)
+        private static async Task CheckJobStepsAsync(SqlConnection cn, CommunityTool tool, string database, List<string> removed, List<string> addedRequired, List<string> newParameters, List<string> blocks, List<string> warnings, CancellationToken cancellationToken)
         {
             List<CommunityToolSafety.JobStep> steps;
             try
@@ -552,15 +552,21 @@ ORDER BY P.parameter_id", cn);
             }
 
             var broken = steps.SelectMany(step =>
-                    removed.Where(p => CommunityToolSafety.UsesParameter(step.Command, p)).Select(p => $"job '{step.Job}' step {step.StepId} passes {p}, which the new version removes")
-                        .Concat(addedRequired.Where(p => !CommunityToolSafety.UsesParameter(step.Command, p)).Select(p => $"job '{step.Job}' step {step.StepId} doesn't pass {p}, which the new version requires"))
-                        .Concat(CommunityToolSafety.PassesPositionalParameters(step.Command, tool.Name)
+                    removed.Where(p => CommunityToolSafety.UsesParameter(step.Command, p, step.Subsystem)).Select(p => $"job '{step.Job}' step {step.StepId} passes {p}, which the new version removes")
+                        .Concat(addedRequired.Where(p => !CommunityToolSafety.UsesParameter(step.Command, p, step.Subsystem)).Select(p => $"job '{step.Job}' step {step.StepId} doesn't pass {p}, which the new version requires"))
+                        .Concat(CommunityToolSafety.PassesPositionalParameters(step.Command, tool.Name, step.Subsystem)
                             ? new[] { $"job '{step.Job}' step {step.StepId} passes parameters by position, so it can't be checked" }
                             : Array.Empty<string>()))
                 .ToList();
             if (broken.Count > 0)
             {
                 blocks.Add($"The update would break Agent jobs: {string.Join("; ", broken)}.");
+                if (CommunityToolSafety.MaintenanceSolutionRenameAdvice(tool,
+                    steps.SelectMany(step => removed.Where(p => CommunityToolSafety.UsesParameter(step.Command, p, step.Subsystem))),
+                    newParameters) is { } advice)
+                {
+                    blocks.Add(advice);
+                }
             }
             else
             {

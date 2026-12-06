@@ -114,12 +114,14 @@ namespace DBADash.CommunityTools
         }
 
         /// <summary>Removes comments, leaving string literals intact.  Used to check what a batch actually does.</summary>
-        internal static string StripComments(string sql)
+        internal static string StripComments(string sql, bool quotedIdentifiers = false)
         {
             var sb = new StringBuilder(sql.Length);
             var blockCommentDepth = 0;
             var inString = false;
             var inLineComment = false;
+            var inBracket = false;
+            var inQuotedIdentifier = false;
             for (var i = 0; i < sql.Length; i++)
             {
                 var c = sql[i];
@@ -148,6 +150,38 @@ namespace DBADash.CommunityTools
                         }
                     }
                 }
+                else if (inBracket)
+                {
+                    sb.Append(c);
+                    if (c == ']')
+                    {
+                        if (next == ']')
+                        {
+                            sb.Append(next);
+                            i++;
+                        }
+                        else
+                        {
+                            inBracket = false;
+                        }
+                    }
+                }
+                else if (inQuotedIdentifier)
+                {
+                    sb.Append(c);
+                    if (c == '"')
+                    {
+                        if (next == '"')
+                        {
+                            sb.Append(next);
+                            i++;
+                        }
+                        else
+                        {
+                            inQuotedIdentifier = false;
+                        }
+                    }
+                }
                 else if (blockCommentDepth > 0)
                 {
                     if (c == '/' && next == '*')
@@ -160,6 +194,10 @@ namespace DBADash.CommunityTools
                         blockCommentDepth--;
                         i++;
                         sb.Append(' ');
+                    }
+                    else if (c == '\n')
+                    {
+                        sb.Append(c);
                     }
                 }
                 else if (c == '-' && next == '-')
@@ -177,6 +215,14 @@ namespace DBADash.CommunityTools
                     if (c == '\'')
                     {
                         inString = true;
+                    }
+                    else if (c == '[')
+                    {
+                        inBracket = true;
+                    }
+                    else if (quotedIdentifiers && c == '"')
+                    {
+                        inQuotedIdentifier = true;
                     }
                     sb.Append(c);
                 }

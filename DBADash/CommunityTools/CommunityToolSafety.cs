@@ -201,11 +201,31 @@ WHERE S.command LIKE N'%' + @Procedure + N'%'", cn);
         }
 
         /// <summary>Whether the command passes the parameter by name.</summary>
-        public static bool UsesParameter(string command, string parameter) =>
-            Regex.IsMatch(command, Regex.Escape(parameter) + @"(?![\w@#$])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        public static bool UsesParameter(string command, string parameter, string subsystem = "TSQL") =>
+            Regex.IsMatch(StripJobComments(command, subsystem), Regex.Escape(parameter) + @"(?![\w@#$])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        private static string StripJobComments(string command, string subsystem) =>
+            SqlBatchSplitter.StripComments(command, string.Equals(subsystem, "TSQL", StringComparison.OrdinalIgnoreCase));
+
+        public static string MaintenanceSolutionRenameAdvice(CommunityTool tool, IEnumerable<string> usedRemovedParameters, IEnumerable<string> newParameters)
+        {
+            if (!string.Equals(tool.Family.Name, "MaintenanceSolution", StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(tool.Name, "DatabaseBackup", StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+            var oldNames = usedRemovedParameters.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var newNames = newParameters.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var renames = new[] { "@ModificationLevel", "@LogSizeSinceLastLogBackup", "@TimeSinceLastLogBackup" }
+                .Where(name => oldNames.Contains(name) && newNames.Contains("@Min" + name[1..]))
+                .Select(name => $"{name} to @Min{name[1..]}").ToList();
+            return renames.Count == 0 ? null
+                : $"Review and update affected jobs: Ola Hallengren renamed {string.Join(", ", renames)}. "
+                  + "The full upstream MaintenanceSolution.sql can rewrite these job steps, except on Amazon RDS; review it before running because it also changes other objects and jobs. DBA Dash does not run that job-update script.";
+        }
 
         private static Regex ProcedureCall(string procedure) =>
-            new(@"(?:(?<db>\[[^\]]+\]|\w+)\s*\.\s*(?:\[?dbo\]?)?\s*\.\s*|(?:\[?dbo\]?\s*\.\s*)|(?<![\w.\]]))\[?" + Regex.Escape(procedure) + @"\]?(?![\w@#$])",
+            new(@"(?:(?<db>\[(?:[^\]]|\]\])+\]|""(?:[^""]|"""")+""|\w+)\s*\.\s*(?:\[dbo\]|""dbo""|dbo)?\s*\.\s*|(?:(?:\[dbo\]|""dbo""|dbo)\s*\.\s*)|(?<![\w.\]]))(?:\[" + Regex.Escape(procedure) + @"\]|""" + Regex.Escape(procedure) + @"""|" + Regex.Escape(procedure) + @")(?![\w@#$])",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         /// <summary>
@@ -215,15 +235,16 @@ WHERE S.command LIKE N'%' + @Procedure + N'%'", cn);
         /// </summary>
         public static bool CallsProcedureIn(JobStep step, string procedure, string database)
         {
-            var matches = ProcedureCall(procedure).Matches(step.Command);
+            var command = StripJobComments(step.Command, step.Subsystem);
+            var matches = ProcedureCall(procedure).Matches(command);
             if (matches.Count == 0)
             {
                 return false;
             }
             var databaseUnknown = !string.Equals(step.Subsystem, "TSQL", StringComparison.OrdinalIgnoreCase)
-                                  || Regex.IsMatch(step.Command, @"(?<![\w@#$.])USE\s", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                                  || Regex.IsMatch(command, @"(?<![\w@#$.])USE\s", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
             return matches.Any(m => m.Groups["db"].Success
-                ? string.Equals(m.Groups["db"].Value.Trim('[', ']'), database, StringComparison.OrdinalIgnoreCase)
+                ? string.Equals(m.Groups["db"].Value.Trim('[', ']', '"').Replace("]]", "]").Replace("\"\"", "\""), database, StringComparison.OrdinalIgnoreCase)
                 : databaseUnknown || string.Equals(step.Database, database, StringComparison.OrdinalIgnoreCase));
         }
 
@@ -233,8 +254,9 @@ WHERE S.command LIKE N'%' + @Procedure + N'%'", cn);
         /// Whether the command calls the procedure with a value that isn't passed by name (@Name = value), so it can't be
         /// checked.  Only the first argument needs checking: once one is passed by name, T-SQL requires the rest to be too.
         /// </summary>
-        public static bool PassesPositionalParameters(string command, string procedure)
+        public static bool PassesPositionalParameters(string command, string procedure, string subsystem = "TSQL")
         {
+            command = StripJobComments(command, subsystem);
             foreach (Match call in ProcedureCall(procedure).Matches(command))
             {
                 var i = call.Index + call.Length;
