@@ -454,6 +454,52 @@ namespace DBADashGUI.CustomReports
             toolStrip1.Items.Insert(0, tsBack);
         }
 
+        private ToolStripButton tsEmail;
+
+        private void AddEmailButton()
+        {
+            tsEmail = new ToolStripButton("Email this report", Properties.Resources.SendEmail_16x)
+            {
+                DisplayStyle = ToolStripItemDisplayStyle.Image,
+                ToolTipText = "Email this report on a schedule",
+                Visible = false
+            };
+            tsEmail.Click += (_, _) => EmailReport();
+            toolStrip1.Items.Insert(toolStrip1.Items.IndexOf(tsExcel) + 1, tsEmail);
+        }
+
+        private void EmailReport()
+        {
+            try
+            {
+                var chartsNotEmailed = ScheduledReport.GetChartsNotEmailed(Report);
+                if (chartsNotEmailed.Count > 0 && MessageBox.Show(this,
+                        $"Emails can't include these charts, which load their own data:\n\n{string.Join("\n", chartsNotEmailed)}\n\nSchedule the report without them?",
+                        "Email this report", MessageBoxButtons.YesNo, MessageBoxIcon.Information) != DialogResult.Yes)
+                {
+                    return;
+                }
+                var period = tsDateRange != null ? tsDateRange.DateToUtc - tsDateRange.DateFromUtc : DateRange.ToUTC - DateRange.FromUTC;
+                // As it looks now, saved or not
+                var view = new DBADash.Reports.ReportView
+                {
+                    ShowTables = !IsTablePanelCollapsed(),
+                    Columns = Grids.GroupBy(g => g.ResultSetID).ToDictionary(g => g.Key, g => g.First().Columns.Cast<DataGridViewColumn>()
+                        .Select(c => new DBADash.Reports.ReportColumnView(string.IsNullOrEmpty(c.DataPropertyName) ? c.Name : c.DataPropertyName, c.Visible, c.DisplayIndex)).ToList())
+                };
+                var config = ScheduledReport.Create(Report, context, customParams, period, !IsChartPanelCollapsed(), view);
+                using var frm = new DBADashAlerts.DailyReports.DailyReportEditForm(config, Common.ConnectionString);
+                if (frm.ShowDialog(this) == DialogResult.OK)
+                {
+                    SetStatus("Report scheduled. Change it, or send it now, from Daily Reports on the Alerts tab.", null, DashColors.Success);
+                }
+            }
+            catch (Exception ex)
+            {
+                CommonShared.ShowExceptionDialog(ex, "Error scheduling the report");
+            }
+        }
+
         private ToolStripButton tsSwitchReport;
 
         /// <summary>
@@ -711,6 +757,7 @@ namespace DBADashGUI.CustomReports
             AddInsightsPanel();
             AddBackButton();
             AddSwitchReportButton();
+            AddEmailButton();
             // Re-flow stacked result sets when the available area changes (window resize / splitter move).
             splitTablesCharts.Panel1.SizeChanged += (_, _) => { if (Grids.Count > 0) ResizeResultPanels(); };
             splitTablesCharts.Panel2.SizeChanged += (_, _) => { if (Grids.Count > 0) ResizeResultPanels(); };
@@ -1827,7 +1874,7 @@ namespace DBADashGUI.CustomReports
             // shape rather than putting the wide one in a row of its own with a gap beside it.
             var hiddenCharts = Report.Charts.Count - shownCharts.Count;
             var layoutColumns = Report.ChartLayoutColumns > 0 ? Math.Max(1, Report.ChartLayoutColumns - hiddenCharts) : Report.ChartLayoutColumns;
-            var layout = ChartHelper.CalculateLayout(shownCharts.Count, Report.ChartLayoutRows, layoutColumns);
+            var layout = ChartBuilder.CalculateLayout(shownCharts.Count, Report.ChartLayoutRows, layoutColumns);
 
             // Configure TableLayoutPanel
             chartLayout.Controls.Clear();
@@ -3115,6 +3162,7 @@ namespace DBADashGUI.CustomReports
                 AddPickers();
                 SetTriggerCollectionVisibility();
                 UpdateSwitchReportButton();
+                tsEmail.Visible = ScheduledReport.CanSchedule(Report);
                 CheckChartLocation();
                 SetTablePanelCollapsed(!Report.TableVisible);
                 if (AutoLoad)

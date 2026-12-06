@@ -135,6 +135,8 @@
     <PackageReference Include="AWSSDK.Core" />
     <PackageReference Include="AWSSDK.S3" />
     <PackageReference Include="AWSSDK.SQS" />
+    <!-- The workbook attached to scheduled reports (Reports/ReportWorkbook.cs) -->
+    <PackageReference Include="ClosedXML" />
     <PackageReference Include="Azure.Core" />
     <PackageReference Include="Azure.Identity" />
     <PackageReference Include="CronExpressionDescriptor" />
@@ -161,6 +163,8 @@
     <PackageReference Include="Microsoft.SqlServer.XEvent.XELite" />
     <PackageReference Include="Newtonsoft.Json" />
     <PackageReference Include="Octokit" />
+    <!-- Charts in emailed reports, and the chart code shared with the GUI (Charts) -->
+    <PackageReference Include="LiveChartsCore.SkiaSharpView" />
     <!-- Daily report charts (DailyReport/PerformanceChart.cs) -->
     <PackageReference Include="SkiaSharp" />
     <PackageReference Include="Polly.Core" />

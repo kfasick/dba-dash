@@ -1,4 +1,5 @@
 ﻿using DBADash;
+using DBADash.Reports;
 using DBADashGUI.Charts;
 using Microsoft.Data.SqlClient;
 using Newtonsoft.Json;
@@ -346,6 +347,21 @@ namespace DBADashGUI.CustomReports
             cmd.Parameters.AddWithValue("Type", GetType().Name);
             cn.Open();
             cmd.ExecuteNonQuery();
+            UpdateScheduledReports();
+        }
+
+        /// <summary>Scheduled emails of the report keep a copy of how it looks.  The report itself is saved, so it's not an error if they can't be updated</summary>
+        private void UpdateScheduledReports()
+        {
+            if (!ScheduledReport.CanSchedule(this)) return;
+            try
+            {
+                DBADash.DailyReport.DailyReportRepository.UpdateReportLayout(Common.ConnectionString, SchemaName, ProcedureName, ScheduledReport.GetLayout(this).ToJson());
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Error updating the scheduled emails of {ReportName}: {ex}");
+            }
         }
 
         private void RemoveInvalidCharts()
@@ -380,7 +396,8 @@ namespace DBADashGUI.CustomReports
             new JsonSerializerSettings
             {
                 NullValueHandling = NullValueHandling.Ignore,
-                DefaultValueHandling = DefaultValueHandling.Ignore,
+                // Ignore would drop false, 0 and an enum's first value, which aren't what every property starts as
+                DefaultValueHandling = DefaultValueHandling.Include,
                 TypeNameHandling = TypeNameHandling.Auto,
                 SerializationBinder = new SimpleBinder(),
                 Converters = new JsonConverter[] { new StringEnumConverter() }
@@ -431,8 +448,8 @@ namespace DBADashGUI.CustomReports
 
                 if (type == null)
                 {
-                    // Chart-specific types live in the DBADashGUI.Charts namespace
-                    type = currentAssembly.GetType($"DBADashGUI.Charts.{typeName}");
+                    // Chart-specific types live in the DBADashGUI.Charts namespace, in the assembly shared with the service
+                    type = typeof(Charts.ChartConfigurationBase).Assembly.GetType($"DBADashGUI.Charts.{typeName}");
                 }
 
                 // Also try common namespaces where metric state/type POCOs live so callers
